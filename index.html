@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>最平滑聲部進行最佳化 Voice Leading Optimizer｜動態規劃找最小移動</title>
+<style>
+:root{--bg:#141017;--panel:#211a28;--panel2:#2c2236;--ink:#f4eef8;--mut:#bcaed0;--acc:#ffc46b;--acc2:#7fe0b2;--bad:#ff8a9a;--line:#423254}
+*{box-sizing:border-box}html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;line-height:1.55}
+header{padding:20px 16px 6px;max-width:1180px;margin:0 auto}
+h1{font-size:clamp(22px,4.5vw,34px);margin:0 0 4px}.sub{color:var(--mut);margin:0 0 6px;font-size:15px}
+main{max-width:1180px;margin:0 auto;padding:10px 16px 24px;display:grid;grid-template-columns:1fr;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 2px}
+button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:9px 13px;font-size:15px;cursor:pointer;min-height:42px}
+button:hover{border-color:var(--acc)}button.primary{background:var(--acc);color:#2a1a02;border-color:var(--acc);font-weight:700}
+input[type=text]{flex:1;min-width:220px;background:#17121f;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:11px;font-size:16px;min-height:44px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px}
+.stat{background:var(--panel2);border-radius:10px;padding:9px 11px}.stat .k{font-size:12px;color:var(--mut)}.stat .v{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+.chords{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-top:12px}
+.chord{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:11px}
+.chord h3{margin:0 0 2px;font-size:20px}.chord .pcs{color:var(--mut);font-size:13px;margin-bottom:8px}
+.voices{font-size:14px;font-variant-numeric:tabular-nums}
+.voices div{display:flex;justify-content:space-between;border-bottom:1px dashed var(--line);padding:2px 0}
+.move{font-size:13px;color:var(--acc2);margin-top:7px;min-height:20px}
+.kb{position:relative;height:64px;background:#0f0b14;border-radius:6px;overflow:hidden;margin:8px 0}
+.key{position:absolute;bottom:0;border:1px solid #555;background:#f5f0e6}
+.key.black{background:#181818;z-index:2;border-color:#000}
+.key.on{background:var(--acc)!important}
+.staff{position:relative;height:86px;background:#17121f;border-radius:6px;margin:8px 0;overflow:hidden}
+.staff .line{position:absolute;left:6px;right:6px;height:1px;background:#6b5a85}
+.staff .note{position:absolute;width:13px;height:10px;border-radius:50%;background:var(--acc2);transform:translate(-50%,-50%)}
+.staff .note span{position:absolute;left:15px;top:-4px;font-size:11px;color:var(--mut);white-space:nowrap}
+.note-txt{font-size:13px;color:var(--mut)} .err{color:var(--bad);font-size:14px;min-height:20px}
+footer{max-width:1180px;margin:0 auto;padding:0 16px 28px;color:var(--mut);font-size:13px}
+code{background:#17121f;padding:1px 5px;border-radius:4px}
+</style>
+</head>
+<body>
+<header>
+<h1>🎹 最平滑聲部進行 Voice Leading Optimizer</h1>
+<p class="sub">給一串和弦進行，程式用動態規劃（dynamic programming）在所有合法四聲部配置中，找出一條「總移動半音數最小」的路徑，並和天真的原位和弦逐個堆疊做比較。</p>
+</header>
+<main>
+<section class="card">
+<div class="row" id="presets"></div>
+<div class="row">
+<input type="text" id="progInput" value="Dm7 G7 Cmaj7" aria-label="自訂和弦進行">
+<button class="primary" id="runBtn">最佳化</button>
+<button id="playBtn">▶ 播放最佳化版本</button>
+<button id="playNaiveBtn">▶ 播放原位版本</button>
+</div>
+<p class="note-txt">支援和弦符號：<code>C</code> <code>Cm</code> <code>C7</code> <code>Cmaj7</code> <code>Cm7</code> <code>Cdim</code> <code>Cdim7</code> <code>Cm7b5</code> <code>Caug</code> <code>Csus4</code> <code>Csus2</code> <code>C6</code> <code>Cm6</code>，根音可用升降記號如 <code>F#m7</code>、<code>Bbmaj7</code>。以空白或逗號分隔，最多 10 個和弦。</p>
+<div class="err" id="err"></div>
+<div class="stats" id="stats"></div>
+<div class="chords" id="chords"></div>
+<p class="note-txt">模型簡化（誠實標示）：四聲部音域固定為低音 41–62、次中音 46–69、中音 52–74、高音 57–79（MIDI），聲部不可交叉、相鄰聲部間距 ≤ 12 半音，且每個和弦音級至少出現一次（三和弦多出的一聲部重複某音）。成本只計總移動半音數，不含平行五／八度、導音解決、重複音選擇等傳統對位規則；五線譜為依半音高度排的示意圖，非嚴格記譜拼寫（例如 D♯ 與 E♭ 不區分）。</p>
+</section>
+</main>
+<footer>免責聲明：本網站僅供教育與資訊用途，示範動態規劃如何應用於聲部進行；不構成專業作曲、編曲或音樂理論指導。所有計算皆在本機瀏覽器完成，不上傳任何資料。</footer>
+<script>
+(function(){
+'use strict';
+var NOTE_NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+var ROOT_PC={C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+var QUALITIES={
+  '':[0,4,7],'maj':[0,4,7],'M':[0,4,7],
+  'm':[0,3,7],'min':[0,3,7],
+  '7':[0,4,7,10],'maj7':[0,4,7,11],'M7':[0,4,7,11],
+  'm7':[0,3,7,10],'mmaj7':[0,3,7,11],
+  'dim':[0,3,6],'dim7':[0,3,6,9],'m7b5':[0,3,6,10],'ø7':[0,3,6,10],
+  'aug':[0,4,8],'sus4':[0,5,7],'sus2':[0,2,7],
+  '6':[0,4,7,9],'m6':[0,3,7,9],'5':[0,7]
+};
+function parseChord(sym){
+  if(typeof sym!=='string')return null;
+  var m=sym.trim().match(/^([A-Ga-g])(#|b)?(.*)$/);
+  if(!m)return null;
+  var root=ROOT_PC[m[1].toUpperCase()];
+  if(m[2]==='#')root+=1; else if(m[2]==='b')root-=1;
+  root=((root%12)+12)%12;
+  var q=m[3].trim();
+  if(!(q in QUALITIES))return null;
+  var intervals=QUALITIES[q].slice();
+  var pcs=intervals.map(function(i){return (root+i)%12;});
+  return {symbol:sym.trim(),root:root,quality:q,intervals:intervals,pcs:pcs};
+}
+function noteName(midi){return NOTE_NAMES[((midi%12)+12)%12]+(Math.floor(midi/12)-1);}
+var RANGES=[[41,62],[46,69],[52,74],[57,79]]; /* bass, tenor, alto, soprano */
+var VOICE_NAMES=['低音 Bass','次中音 Tenor','中音 Alto','高音 Soprano'];
+function candidateVoicings(chord){
+  var pcSet={};chord.pcs.forEach(function(p){pcSet[p]=true;});
+  var opts=RANGES.map(function(r){
+    var a=[];for(var n=r[0];n<=r[1];n++)if(pcSet[n%12])a.push(n);return a;
+  });
+  var out=[];
+  opts[0].forEach(function(b){opts[1].forEach(function(t){
+    if(t<=b||t-b>12)return;
+    opts[2].forEach(function(al){
+      if(al<=t||al-t>12)return;
+      opts[3].forEach(function(s){
+        if(s<=al||s-al>12)return;
+        var v=[b,t,al,s],seen={};
+        v.forEach(function(n){seen[n%12]=true;});
+        for(var i=0;i<chord.pcs.length;i++)if(!seen[chord.pcs[i]])return;
+        out.push(v);
+      });
+    });
+  });});
+  return out;
+}
+function transitionCost(a,b){
+  var c=0;for(var i=0;i<4;i++)c+=Math.abs(a[i]-b[i]);return c;
+}
+function centrality(v){ /* tie-break only: prefer middle register */
+  var centers=[50,57,64,69],c=0;
+  for(var i=0;i<4;i++)c+=Math.abs(v[i]-centers[i]);return c;
+}
+/* DP over voicing states. Primary objective: total movement (semitones).
+   Secondary (tie-break only): sum of centrality, never trades against movement. */
+function optimize(symbols){
+  var chords=symbols.map(parseChord);
+  if(chords.some(function(c){return !c;}))return null;
+  var cand=chords.map(candidateVoicings);
+  if(cand.some(function(c){return c.length===0;}))return null;
+  var dp=cand[0].map(function(v){return {cost:0,tie:centrality(v),prev:-1};});
+  var layers=[dp];
+  for(var i=1;i<chords.length;i++){
+    var prevDp=layers[i-1],cur=[];
+    for(var j=0;j<cand[i].length;j++){
+      var best=null;
+      for(var k=0;k<cand[i-1].length;k++){
+        var cost=prevDp[k].cost+transitionCost(cand[i-1][k],cand[i][j]);
+        var tie=prevDp[k].tie+centrality(cand[i][j]);
+        if(!best||cost<best.cost||(cost===best.cost&&tie<best.tie))
+          best={cost:cost,tie:tie,prev:k};
+      }
+      cur.push(best);
+    }
+    layers.push(cur);
+  }
+  var last=layers[layers.length-1],bi=0;
+  for(var j2=1;j2<last.length;j2++)
+    if(last[j2].cost<last[bi].cost||(last[j2].cost===last[bi].cost&&last[j2].tie<last[bi].tie))bi=j2;
+  var idx=[],cur2=bi;
+  for(var i2=chords.length-1;i2>=0;i2--){idx.unshift(cur2);cur2=layers[i2][cur2].prev;}
+  var voicings=idx.map(function(v,i3){return cand[i3][v];});
+  var moves=[];
+  for(var i4=1;i4<voicings.length;i4++)moves.push(transitionCost(voicings[i4-1],voicings[i4]));
+  return {chords:chords,voicings:voicings,moves:moves,
+    totalCost:moves.reduce(function(a,b){return a+b;},0),
+    candidateCounts:cand.map(function(c){return c.length;})};
+}
+/* Naive: root-position close stacking, bass root placed in [48,59] so the stack always lies inside RANGES. */
+function naiveVoicing(chord){
+  var bass=48+(((chord.root-48)%12)+12)%12;
+  var notes=chord.intervals.map(function(iv){return bass+iv;});
+  if(notes.length===2)notes.push(bass+12,bass+19); /* power chord: root/fifth doubled */
+  while(notes.length<4)notes.push(bass+12);
+  return notes.slice(0,4);
+}
+function naive(symbols){
+  var chords=symbols.map(parseChord);
+  if(chords.some(function(c){return !c;}))return null;
+  var voicings=chords.map(naiveVoicing),moves=[];
+  for(var i=1;i<voicings.length;i++)moves.push(transitionCost(voicings[i-1],voicings[i]));
+  return {chords:chords,voicings:voicings,moves:moves,
+    totalCost:moves.reduce(function(a,b){return a+b;},0)};
+}
+var PRESETS={
+  'ii–V–I (C 大調)':['Dm7','G7','Cmaj7'],
+  'I–V–vi–IV':['C','G','Am','F'],
+  '安達魯西亞':['Am','G','F','E'],
+  '卡農進行':['D','A','Bm','F#m','G','D','G','A'],
+  '爵士 turnaround':['Cmaj7','Am7','Dm7','G7'],
+  '小調 iiø–V–i':['Bm7b5','E7','Am']
+};
+var state={symbols:PRESETS['ii–V–I (C 大調)'].slice(),result:null,naiveResult:null};
+var $=function(id){return document.getElementById(id);};
+function keyboardHTML(voicing){
+  var lo=41,hi=79,whites=[];
+  for(var n=lo;n<=hi;n++)if([0,2,4,5,7,9,11].indexOf(n%12)>=0)whites.push(n);
+  var ww=100/whites.length,on={};voicing.forEach(function(n){on[n]=true;});
+  var h='';
+  whites.forEach(function(n,i){
+    h+='<div class="key'+(on[n]?' on':'')+'" style="left:'+(i*ww)+'%;width:'+ww+'%;height:100%"></div>';
+  });
+  for(var b=lo;b<=hi;b++){
+    if([1,3,6,8,10].indexOf(b%12)<0)continue;
+    var wi=whites.filter(function(w){return w<b;}).length;
+    h+='<div class="key black'+(on[b]?' on':'')+'" style="left:calc('+(wi*ww)+'% - '+(ww*0.3)+'%);width:'+(ww*0.6)+'%;height:62%"></div>';
+  }
+  return '<div class="kb">'+h+'</div>';
+}
+function staffHTML(voicing){
+  /* staff-ish: 5 lines = E4 G4 B4 D5 F5 (64,67,71,74,77); y by semitone (schematic) */
+  var top=79,bottom=55,h='';
+  [64,67,71,74,77].forEach(function(n){
+    var y=(top-n)/(top-bottom)*100;
+    h+='<div class="line" style="top:'+y+'%"></div>';
+  });
+  voicing.forEach(function(n,i){
+    var y=(top-n)/(top-bottom)*100,x=18+i*20;
+    h+='<div class="note" style="left:'+x+'%;top:'+y+'%"><span>'+noteName(n)+'</span></div>';
+  });
+  return '<div class="staff">'+h+'</div>';
+}
+function render(){
+  var res=state.result,nv=state.naiveResult;
+  if(!res)return;
+  var saved=nv.totalCost-res.totalCost;
+  var pct=nv.totalCost>0?Math.round(saved/nv.totalCost*100):0;
+  $('stats').innerHTML=[
+    ['最佳化總移動',res.totalCost+' 半音'],
+    ['原位堆疊總移動',nv.totalCost+' 半音'],
+    ['節省',saved+' 半音（'+pct+'%）'],
+    ['每和弦候選配置',res.candidateCounts.join(' / ')]
+  ].map(function(s){return '<div class="stat"><div class="k">'+s[0]+'</div><div class="v">'+s[1]+'</div></div>';}).join('');
+  $('chords').innerHTML=res.chords.map(function(ch,i){
+    var v=res.voicings[i];
+    var voices=v.map(function(n,vi){
+      return '<div><span>'+VOICE_NAMES[vi]+'</span><b>'+noteName(n)+'（MIDI '+n+'）</b></div>';
+    }).reverse().join('');
+    var move=i===0?'起始和弦':'← 自前一和弦移動 '+res.moves[i-1]+' 半音（原位版 '+nv.moves[i-1]+'）';
+    return '<div class="chord"><h3>'+ch.symbol+'</h3><div class="pcs">音級：'+
+      ch.pcs.map(function(p){return NOTE_NAMES[p];}).join(' · ')+'</div>'+
+      keyboardHTML(v)+staffHTML(v)+'<div class="voices">'+voices+'</div>'+
+      '<div class="move">'+move+'</div></div>';
+  }).join('');
+}
+function run(symbols){
+  if(!symbols||symbols.length===0){$('err').textContent='請至少輸入一個和弦。';return false;}
+  if(symbols.length>10){$('err').textContent='最多 10 個和弦（候選配置的動態規劃規模考量）。';return false;}
+  var bad=symbols.filter(function(s){return !parseChord(s);});
+  if(bad.length){$('err').textContent='無法解析的和弦：'+bad.join('、')+'（請檢查根音與和弦性質寫法）';return false;}
+  $('err').textContent='';
+  state.symbols=symbols.slice();
+  state.result=optimize(symbols);
+  state.naiveResult=naive(symbols);
+  render();return true;
+}
+function parseProgression(text){
+  return text.split(/[\s,，、]+/).filter(Boolean);
+}
+/* ---- audio ---- */
+var audioCtx=null;
+function ensureAudio(){
+  if(audioCtx)return true;
+  var AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC){$('err').textContent='此瀏覽器不支援 WebAudio，無法播放（計算結果不受影響）。';return false;}
+  try{audioCtx=new AC();}catch(e){return false;}
+  return true;
+}
+function playVoicings(voicings){
+  if(!ensureAudio())return false;
+  if(audioCtx.resume)audioCtx.resume();
+  var t=audioCtx.currentTime+0.05;
+  voicings.forEach(function(v,i){
+    v.forEach(function(midi){
+      var o=audioCtx.createOscillator(),g=audioCtx.createGain();
+      o.type='triangle';o.frequency.value=440*Math.pow(2,(midi-69)/12);
+      var start=t+i*1.1;
+      g.gain.setValueAtTime(0.0001,start);
+      g.gain.exponentialRampToValueAtTime(0.16,start+0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001,start+1.05);
+      o.connect(g);g.connect(audioCtx.destination);o.start(start);o.stop(start+1.1);
+    });
+  });
+  return true;
+}
+Object.keys(PRESETS).forEach(function(name){
+  var btn=document.createElement('button');btn.textContent=name;
+  btn.addEventListener('click',function(){
+    $('progInput').value=PRESETS[name].join(' ');run(PRESETS[name]);
+  });
+  $('presets').appendChild(btn);
+});
+$('runBtn').addEventListener('click',function(){run(parseProgression($('progInput').value));});
+$('playBtn').addEventListener('click',function(){if(state.result)playVoicings(state.result.voicings);});
+$('playNaiveBtn').addEventListener('click',function(){if(state.naiveResult)playVoicings(state.naiveResult.voicings);});
+run(state.symbols);
+window.__app={parseChord:parseChord,noteName:noteName,candidateVoicings:candidateVoicings,
+  transitionCost:transitionCost,optimize:optimize,naive:naive,naiveVoicing:naiveVoicing,
+  parseProgression:parseProgression,PRESETS:PRESETS,RANGES:RANGES,state:state,run:run,
+  playVoicings:playVoicings};
+})();
+</script>
+</body>
+</html>
